@@ -22,6 +22,7 @@ import { ShapeTool } from "./tools/shape.js";
 import { TextTool } from "./tools/text.js";
 import type { PointerSample, Tool, ToolPointer } from "./tools/tool.js";
 import { exportPNG, exportSVG } from "./render/export.js";
+import { Presence } from "./render/presence.js";
 import { BoardMenu, ZoomControls } from "./ui/controls.js";
 import { TextEditor } from "./ui/textEditor.js";
 import { StyleBar, Toolbar } from "./ui/toolbar.js";
@@ -74,6 +75,7 @@ export class Board {
   readonly selection = new Set<string>();
   readonly renderer: Renderer;
   readonly textEditor: TextEditor;
+  readonly presence: Presence | null;
 
   theme!: Theme;
   readOnly: boolean;
@@ -141,6 +143,8 @@ export class Board {
     if (!this.tools[this.tool]) this.tool = "pencil";
     this.root.classList.toggle("wb-readonly", this.readOnly);
     this.ui = [new Toolbar(this), new StyleBar(this), new ZoomControls(this), new BoardMenu(this)];
+    this.presence = this.awareness ? new Presence(this, this.awareness) : null;
+    this.presence?.setTool(this.readOnly ? "view" : this.tool);
 
     this.yroot = getRoot(this.doc, this.rootKey);
     this.yroot.observe(this.onRootChange);
@@ -363,8 +367,8 @@ export class Board {
     active.drawOverlay?.(ctx);
   }
 
-  drawScreenOverlay(_ctx: CanvasRenderingContext2D): void {
-    // remote cursors (added with presence)
+  drawScreenOverlay(ctx: CanvasRenderingContext2D): void {
+    this.presence?.draw(ctx);
   }
 
   private readTheme(): void {
@@ -430,6 +434,14 @@ export class Board {
   private viewportChanged(byUser = true): void {
     if (byUser) this.userMovedViewport = true;
     this.textEditor.layout();
+    const hp = this.hoverPointer;
+    if (hp) {
+      // The pointer stayed put but the world moved under it.
+      const w = this.vp.toWorld(hp.sx, hp.sy);
+      hp.x = w.x;
+      hp.y = w.y;
+      this.presence?.setCursor(w);
+    }
     this.invalidateScene();
     this.emit();
   }
@@ -454,6 +466,7 @@ export class Board {
     this.tools[this.tool]?.deactivate?.();
     this.tool = tool;
     this.prefs.setTool(tool);
+    this.presence?.setTool(tool);
     this.updateCursor();
     this.invalidateOverlay();
     this.emit();
@@ -471,6 +484,7 @@ export class Board {
       this.tool = this.tools[this.prefs.tool] && this.prefs.tool !== "hand" ? this.prefs.tool : "pencil";
     }
     this.root.classList.toggle("wb-readonly", readOnly);
+    this.presence?.setTool(readOnly ? "view" : this.tool);
     this.updateCursor();
     this.invalidateScene();
     this.emit();
@@ -823,12 +837,15 @@ export class Board {
     }
     const g = this.gesture;
     if (g && g.pointerId === e.pointerId) {
-      g.tool.move(this.toToolPointer(e, true));
+      const p = this.toToolPointer(e, true);
+      this.presence?.setCursor(p);
+      g.tool.move(p);
       return;
     }
     if (!g && e.pointerType !== "touch") {
       const p = this.toToolPointer(e, false);
       this.hoverPointer = p;
+      this.presence?.setCursor(p);
       this.currentTool().hover?.(p);
     }
   };
@@ -865,6 +882,7 @@ export class Board {
   private onPointerLeave = (): void => {
     if (this.gesture) return;
     this.hoverPointer = null;
+    this.presence?.setCursor(null);
     this.currentTool().hover?.(null);
     this.invalidateOverlay();
   };
@@ -1113,6 +1131,7 @@ export class Board {
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.ac.abort();
+    this.presence?.destroy();
     this.resizeObserver.disconnect();
     this.yroot.unobserve(this.onRootChange);
     this.elements?.unobserveDeep(this.onElementsChange);

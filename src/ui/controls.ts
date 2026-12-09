@@ -49,6 +49,7 @@ export class BoardMenu {
   private readonly dropdown: HTMLDivElement;
   private readonly items: { item: MenuItem; el: HTMLButtonElement }[] = [];
   private confirmRow: HTMLDivElement | null = null;
+  private presenceKey = "";
 
   constructor(private readonly board: Board) {
     const signal = board.signal;
@@ -158,7 +159,32 @@ export class BoardMenu {
     this.confirmRow = null;
   }
 
+  private updatePresence(): void {
+    const users = this.board.presence?.users() ?? [];
+    const key = users.map((u) => `${u.clientId}:${u.name}:${u.color}:${u.tool}`).join("|");
+    if (key === this.presenceKey) return;
+    this.presenceKey = key;
+    const shown = users.slice(0, 4);
+    this.presence.replaceChildren(
+      ...shown.map((u) => {
+        const a = h("span", "wb-avatar wb-tip-bottom");
+        a.style.setProperty("--avatar", u.color);
+        a.textContent = u.name.trim().slice(0, 1) || "?";
+        a.dataset.tip = u.name;
+        a.setAttribute("aria-label", u.name);
+        return a;
+      }),
+    );
+    if (users.length > shown.length) {
+      const more = h("span", "wb-avatar wb-avatar-more wb-tip-bottom");
+      more.textContent = `+${users.length - shown.length}`;
+      more.dataset.tip = users.slice(4).map((u) => u.name).join(", ");
+      this.presence.append(more);
+    }
+  }
+
   update(): void {
+    this.updatePresence();
     const ro = this.board.readOnly;
     this.undoBtn.hidden = ro;
     this.redoBtn.hidden = ro;
