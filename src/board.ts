@@ -3,20 +3,25 @@
 
 import * as Y from "yjs";
 import type { Awareness } from "y-protocols/awareness";
-import { expandRect, isEmptyRect } from "./geometry/geom.js";
+import { expandRect, hitTest, isEmptyRect } from "./geometry/geom.js";
 import { checkYjsInstance, ensureStructure, getElementsMap, getRoot, readElement, type ElementsMap } from "./model/doc.js";
-import { clearElements, createUndoManager } from "./model/ops.js";
-import { DEFAULT_ROOT_KEY } from "./model/schema.js";
-import { generateKeyBetween } from "./model/zindex.js";
-import { Prefs, isStyledTool, type ToolId } from "./prefs.js";
+import { newId } from "./model/ids.js";
+import { addElements, clearElements, createUndoManager, deleteElements, moveElements } from "./model/ops.js";
+import { DEFAULT_ROOT_KEY, isTextType, supportsFill, type ElementData } from "./model/schema.js";
+import { generateKeyBetween, generateNKeysBetween } from "./model/zindex.js";
+import { Prefs, SIZES, isStyledTool, type StyledTool, type ToolId, type ToolStyle } from "./prefs.js";
 import type { Theme } from "./render/draw.js";
 import { Renderer } from "./render/renderer.js";
-import { ElementStore } from "./render/store.js";
+import { ElementStore, type CachedElement } from "./render/store.js";
 import { Viewport } from "./render/viewport.js";
 import { EraserTool } from "./tools/eraser.js";
 import { PanTool } from "./tools/pan.js";
 import { PencilTool } from "./tools/pencil.js";
+import { SelectTool } from "./tools/select.js";
+import { ShapeTool } from "./tools/shape.js";
+import { TextTool } from "./tools/text.js";
 import type { PointerSample, Tool, ToolPointer } from "./tools/tool.js";
+import { TextEditor } from "./ui/textEditor.js";
 
 export interface WhiteboardUser {
   id: string | number;
@@ -43,7 +48,10 @@ const THEME_FALLBACK = {
   fontFamily: '"Inter", "Segoe UI", system-ui, sans-serif',
 };
 
-const DRAW_TOOLS = new Set<ToolId>(["pencil", "highlighter", "eraser", "rect", "ellipse", "line", "arrow", "text", "sticky"]);
+/** Copy/paste buffer, shared by every board on the page. */
+let clipboard: ElementData[] = [];
+
+const DRAW_TOOLS =new Set<ToolId>(["pencil", "highlighter", "eraser", "rect", "ellipse", "line", "arrow", "text", "sticky"]);
 
 export class Board {
   readonly root: HTMLDivElement;
@@ -62,6 +70,7 @@ export class Board {
   readonly faded = new Set<string>();
   readonly selection = new Set<string>();
   readonly renderer: Renderer;
+  readonly textEditor: TextEditor;
 
   theme!: Theme;
   readOnly: boolean;
@@ -109,12 +118,20 @@ export class Board {
     this.renderer = new Renderer(this.root);
     this.readTheme();
 
+    this.textEditor = new TextEditor(this);
     this.panTool = new PanTool(this);
     this.tools = {
+      select: new SelectTool(this),
       hand: this.panTool,
       pencil: new PencilTool(this, "pencil"),
       highlighter: new PencilTool(this, "highlighter"),
       eraser: new EraserTool(this),
+      rect: new ShapeTool(this, "rect"),
+      ellipse: new ShapeTool(this, "ellipse"),
+      line: new ShapeTool(this, "line"),
+      arrow: new ShapeTool(this, "arrow"),
+      text: new TextTool(this, "text"),
+      sticky: new TextTool(this, "sticky"),
     };
     if (!this.tools[this.tool]) this.tool = "pencil";
 
@@ -181,6 +198,12 @@ export class Board {
       if (!this.hidden.has(id)) visibleChange = true;
     }
     if (visibleChange) this.invalidateScene();
+    const editing = this.textEditor.editingId;
+    if (editing && ids.has(editing)) {
+      // A peer deleted the element being edited: stop editing it.
+      if (!els.has(editing) && !txn.local) this.textEditor.close();
+      else this.textEditor.layout();
+    }
     this.pruneSelection();
     if (added && !txn.local && !this.userMovedViewport && performance.now() < this.autoFitUntil) {
       // First content arriving shortly after mount (host sent doc-state late).
@@ -235,6 +258,50 @@ export class Board {
 
   get authorId(): string {
     return String(this.user.id);
+  }
+
+  get signal(): AbortSignal {
+    return this.ac.signal;
+  }
+
+  setEditing(id: string | null): void {
+    this.editingId = id;
+    this.invalidateScene();
+  }
+
+  /** Opens the text editor on an existing text or sticky element. */
+  editText(id: string): void {
+    if (this.readOnly) return;
+    const it = this.store.get(id);
+    if (!it || !isTextType(it.data.type)) return;
+    this.setSelection([]);
+    this.textEditor.open({
+      id,
+      type: it.data.type,
+      x: it.data.x,
+      y: it.data.y,
+      color: it.data.color,
+      fontSize: it.data.fontSize ?? 24,
+    });
+  }
+
+  /** Topmost element under a world point, with a tolerance in screen px. */
+  hitTop(x: number, y: number, tolPx: number): CachedElement | null {
+    const tol = tolPx / this.vp.zoom;
+    const order = this.store.sorted();
+    for (let i = order.length - 1; i >= 0; i--) {
+      const it = order[i];
+      if (this.hidden.has(it.id)) continue;
+      const b = it.bounds;
+      if (x < b.minX - tol || x > b.maxX + tol || y < b.minY - tol || y > b.maxY + tol) continue;
+      if (hitTest(it.data, x, y, tol)) return it;
+    }
+    return null;
+  }
+
+  selectionChanged(): void {
+    this.invalidateOverlay();
+    this.emit();
   }
 
   private pruneSelection(): void {
@@ -354,6 +421,7 @@ export class Board {
 
   private viewportChanged(byUser = true): void {
     if (byUser) this.userMovedViewport = true;
+    this.textEditor.layout();
     this.invalidateScene();
     this.emit();
   }
@@ -373,6 +441,8 @@ export class Board {
     if (!this.tools[tool]) return;
     if (this.tool === tool) return;
     this.cancelGesture();
+    this.textEditor.commit();
+    if (tool !== "select" && this.selection.size) this.setSelection([]);
     this.tools[this.tool]?.deactivate?.();
     this.tool = tool;
     this.prefs.setTool(tool);
@@ -384,6 +454,7 @@ export class Board {
   setReadOnly(readOnly: boolean): void {
     if (this.readOnly === readOnly) return;
     this.cancelGesture();
+    this.textEditor.commit();
     this.readOnly = readOnly;
     if (readOnly) {
       this.selection.clear();
@@ -439,6 +510,172 @@ export class Board {
     const els = this.elements;
     this.commit(() => clearElements(this.doc, els, this.origin));
     this.selection.clear();
+    this.emit();
+  }
+
+  /** Elements of the current selection, in stacking order. */
+  selectedElements(): ElementData[] {
+    return this.store
+      .sorted()
+      .filter((it) => this.selection.has(it.id))
+      .map((it) => it.data);
+  }
+
+  setSelection(ids: Iterable<string>): void {
+    this.selection.clear();
+    for (const id of ids) if (this.store.get(id)) this.selection.add(id);
+    this.selectionChanged();
+  }
+
+  selectAll(): void {
+    if (this.readOnly) return;
+    this.setTool("select");
+    this.setSelection(this.store.items.keys());
+  }
+
+  deleteSelection(): void {
+    if (this.readOnly || !this.selection.size || !this.elements) return;
+    const ids = Array.from(this.selection);
+    const els = this.elements;
+    this.commit(() => deleteElements(this.doc, els, ids, this.origin));
+    this.setSelection([]);
+  }
+
+  copySelection(): boolean {
+    const sel = this.selectedElements();
+    if (!sel.length) return false;
+    clipboard = structuredClone(sel);
+    return true;
+  }
+
+  /** Pastes the clipboard centered on the pointer if it's over the board, else offset from the originals. */
+  paste(offset?: { dx: number; dy: number }): void {
+    if (this.readOnly || !clipboard.length) return;
+    let dx = 24;
+    let dy = 24;
+    if (offset) {
+      ({ dx, dy } = offset);
+    } else if (this.hoverPointer) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const el of clipboard) {
+        minX = Math.min(minX, el.x);
+        minY = Math.min(minY, el.y);
+        maxX = Math.max(maxX, el.x + Math.max(0, el.w ?? 0));
+        maxY = Math.max(maxY, el.y + Math.max(0, el.h ?? 0));
+      }
+      dx = this.hoverPointer.x - (minX + maxX) / 2;
+      dy = this.hoverPointer.y - (minY + maxY) / 2;
+    }
+    const keys = generateNKeysBetween(this.store.maxZ(), null, clipboard.length);
+    const copies: ElementData[] = clipboard.map((el, i) => ({
+      ...structuredClone(el),
+      id: newId(),
+      x: Math.round((el.x + dx) * 10) / 10,
+      y: Math.round((el.y + dy) * 10) / 10,
+      z: keys[i],
+      author: this.authorId,
+    }));
+    const els = this.writableElements();
+    this.commit(() => addElements(this.doc, els, copies, this.origin));
+    this.setTool("select");
+    this.setSelection(copies.map((c) => c.id));
+  }
+
+  duplicateSelection(): void {
+    if (this.readOnly) return;
+    const saved = clipboard;
+    if (this.copySelection()) this.paste({ dx: 24, dy: 24 });
+    clipboard = saved;
+  }
+
+  /** Brings the selection to the front, keeping its internal order. */
+  bringToFront(): void {
+    const sel = this.selectedElements();
+    if (this.readOnly || !sel.length || !this.elements) return;
+    this.setZ(sel, generateNKeysBetween(this.store.maxZ(), null, sel.length));
+  }
+
+  sendToBack(): void {
+    const sel = this.selectedElements();
+    if (this.readOnly || !sel.length || !this.elements) return;
+    const keys: string[] = [];
+    let hi = this.store.minZ();
+    for (let i = sel.length - 1; i >= 0; i--) {
+      hi = generateKeyBetween(null, hi);
+      keys.unshift(hi);
+    }
+    this.setZ(sel, keys);
+  }
+
+  private setZ(sel: ElementData[], keys: string[]): void {
+    const els = this.elements!;
+    this.commit(() => sel.forEach((el, i) => els.get(el.id)?.set("z", keys[i])));
+  }
+
+  nudgeSelection(dx: number, dy: number): void {
+    if (this.readOnly || !this.selection.size || !this.elements) return;
+    const els = this.elements;
+    const pos = this.selectedElements().map((el): [string, number, number] => [el.id, el.x + dx, el.y + dy]);
+    this.commit(() => moveElements(this.doc, els, pos, this.origin));
+  }
+
+  /** Whose style the style bar shows: the current tool's, or the first selected element's. */
+  styleTarget(): StyledTool | null {
+    if (this.readOnly) return null;
+    if (this.tool === "select") {
+      const first = this.selectedElements()[0];
+      return first ? elementTool(first) : null;
+    }
+    return isStyledTool(this.tool) ? this.tool : null;
+  }
+
+  /** Current style values for the style bar. */
+  currentStyle(): ToolStyle | null {
+    const target = this.styleTarget();
+    if (!target) return null;
+    if (this.tool !== "select") return this.prefs.get(target);
+    const el = this.selectedElements()[0];
+    const sizes = SIZES[target];
+    const v = isTextType(el.type) ? (el.fontSize ?? 24) : el.size;
+    let idx = 0;
+    for (let i = 1; i < sizes.length; i++) if (Math.abs(sizes[i] - v) < Math.abs(sizes[idx] - v)) idx = i;
+    return { color: el.color, sizeIndex: idx, fill: !!el.fill };
+  }
+
+  /** Updates the remembered tool style, or restyles the selection (undoable) in select mode. */
+  applyStyle(patch: Partial<ToolStyle>): void {
+    const target = this.styleTarget();
+    if (!target) return;
+    if (this.tool !== "select") {
+      this.prefs.set(target, patch);
+      this.emit();
+      return;
+    }
+    const els = this.elements;
+    if (!els) return;
+    const sel = this.selectedElements();
+    this.commit(() => {
+      for (const el of sel) {
+        const m = els.get(el.id);
+        if (!m) continue;
+        if (patch.color !== undefined) {
+          m.set("color", patch.color);
+          if (el.fill) m.set("fill", patch.color);
+        }
+        if (patch.sizeIndex !== undefined) {
+          const v = SIZES[elementTool(el)][patch.sizeIndex];
+          if (isTextType(el.type)) m.set("fontSize", v);
+          else m.set("size", v);
+        }
+        if (patch.fill !== undefined && supportsFill(el.type)) {
+          if (patch.fill) m.set("fill", el.color);
+          else m.delete("fill");
+        }
+      }
+    });
     this.emit();
   }
 
@@ -517,6 +754,8 @@ export class Board {
 
   private onPointerDown = (e: PointerEvent): void => {
     if (this.destroyed) return;
+    // Checked before focusing the root, whose focus would blur (and commit) the editor.
+    const editorWasOpen = this.textEditor.isOpen;
     this.root.focus({ preventScroll: true });
     if (e.pointerType === "pen") this.penActiveUntil = e.timeStamp + 1000;
     if (e.pointerType === "touch") {
@@ -533,6 +772,11 @@ export class Board {
       if (this.touches.size > 2 || this.pinch) return;
     }
     if (this.gesture) return;
+    if (editorWasOpen) {
+      // A click outside the editor only finishes editing.
+      this.textEditor.commit();
+      return;
+    }
     const tool = this.toolForGesture(e);
     if (!tool) return;
     if (tool !== this.panTool) this.userMovedViewport = true;
@@ -700,6 +944,27 @@ export class Board {
         this.redo();
         return true;
       }
+      if (this.readOnly || e.shiftKey) return false;
+      if (key === "d") {
+        if (!this.selection.size) return false;
+        this.duplicateSelection();
+        return true;
+      }
+      if (key === "c") return this.copySelection();
+      if (key === "x") {
+        if (!this.copySelection()) return false;
+        this.deleteSelection();
+        return true;
+      }
+      if (key === "v") {
+        if (!clipboard.length) return false;
+        this.paste();
+        return true;
+      }
+      if (key === "a") {
+        this.selectAll();
+        return true;
+      }
       return false;
     }
     if (e.altKey) return false;
@@ -717,7 +982,43 @@ export class Board {
         this.cancelGesture();
         return true;
       }
+      if (this.selection.size) {
+        this.setSelection([]);
+        return true;
+      }
       return false;
+    }
+    if (!this.readOnly && this.selection.size) {
+      if (key === "Delete" || key === "Backspace") {
+        this.deleteSelection();
+        return true;
+      }
+      if (key === "]") {
+        this.bringToFront();
+        return true;
+      }
+      if (key === "[") {
+        this.sendToBack();
+        return true;
+      }
+      if (key === "Enter" && this.selection.size === 1) {
+        const it = this.store.get(Array.from(this.selection)[0]);
+        if (it && isTextType(it.data.type)) {
+          this.editText(it.id);
+          return true;
+        }
+      }
+      const arrows: Record<string, [number, number]> = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      };
+      if (Object.prototype.hasOwnProperty.call(arrows, key)) {
+        const step = (e.shiftKey ? 10 : 1) / this.vp.zoom;
+        this.nudgeSelection(arrows[key][0] * step, arrows[key][1] * step);
+        return true;
+      }
     }
     if (e.shiftKey) return false;
     const toolKeys: Record<string, ToolId> = {
@@ -781,6 +1082,7 @@ export class Board {
   destroy(): void {
     if (this.destroyed) return;
     this.cancelGesture();
+    this.textEditor.commit();
     this.destroyed = true;
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
@@ -800,4 +1102,11 @@ export class Board {
 export function isTextInput(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
   return t.isContentEditable || t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && (t as HTMLInputElement).type !== "button");
+}
+
+/** The tool whose size presets apply to an element. */
+export function elementTool(el: ElementData): StyledTool {
+  if (el.type === "stroke") return "pencil";
+  if (el.type === "highlight") return "highlighter";
+  return el.type;
 }

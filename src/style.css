@@ -65,3 +65,27 @@
   display: block;
   touch-action: none;
 }
+
+/* ---- text editing overlay ---- */
+.wb-text-editor {
+  position: absolute;
+  z-index: 3;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  word-wrap: normal;
+  user-select: text;
+  -webkit-user-select: text;
+  caret-color: var(--wb-accent);
+  transform-origin: 0 0;
+}
+
+.wb-text-editor.wb-sticky-editor {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
