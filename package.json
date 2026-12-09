@@ -1,0 +1,49 @@
+{
+  "name": "codeshare-whiteboard",
+  "version": "0.1.0",
+  "description": "Transport-agnostic collaborative whiteboard on Yjs (Canvas 2D, vanilla TypeScript).",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    },
+    "./style.css": "./dist/style.css"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "INTEGRATION.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs && tsc -p tsconfig.build.json",
+    "dev": "node scripts/dev.mjs",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "y-protocols": "^1.0.6",
+    "yjs": "^13.6.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "lib0": "^0.2.120",
+    "perfect-freehand": "^1.2.3",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33"
+  }
+}
