@@ -44,7 +44,7 @@ export function mountWhiteboard(container: HTMLElement, opts: WhiteboardOptions)
     zoomToFit: () => board.zoomToFit(),
     exportPNG: () => Promise.reject(new Error("not implemented")),
     exportSVG: () => "",
-    clear: () => {},
+    clear: () => board.clear(),
     focus: () => board.focus(),
     destroy: () => board.destroy(),
   };

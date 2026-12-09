@@ -5,7 +5,7 @@ import * as Y from "yjs";
 import type { Awareness } from "y-protocols/awareness";
 import { expandRect, isEmptyRect } from "./geometry/geom.js";
 import { checkYjsInstance, ensureStructure, getElementsMap, getRoot, readElement, type ElementsMap } from "./model/doc.js";
-import { createUndoManager } from "./model/ops.js";
+import { clearElements, createUndoManager } from "./model/ops.js";
 import { DEFAULT_ROOT_KEY } from "./model/schema.js";
 import { generateKeyBetween } from "./model/zindex.js";
 import { Prefs, isStyledTool, type ToolId } from "./prefs.js";
@@ -13,6 +13,7 @@ import type { Theme } from "./render/draw.js";
 import { Renderer } from "./render/renderer.js";
 import { ElementStore } from "./render/store.js";
 import { Viewport } from "./render/viewport.js";
+import { EraserTool } from "./tools/eraser.js";
 import { PanTool } from "./tools/pan.js";
 import { PencilTool } from "./tools/pencil.js";
 import type { PointerSample, Tool, ToolPointer } from "./tools/tool.js";
@@ -113,6 +114,7 @@ export class Board {
       hand: this.panTool,
       pencil: new PencilTool(this, "pencil"),
       highlighter: new PencilTool(this, "highlighter"),
+      eraser: new EraserTool(this),
     };
     if (!this.tools[this.tool]) this.tool = "pencil";
 
@@ -361,6 +363,8 @@ export class Board {
   currentTool(): Tool {
     if (this.readOnly) return this.panTool;
     if (this.spaceDown) return this.panTool;
+    // Hold Alt to erase with the pencil or highlighter.
+    if (this.altDown && (this.tool === "pencil" || this.tool === "highlighter") && this.tools.eraser) return this.tools.eraser;
     return this.tools[this.tool] ?? this.panTool;
   }
 
@@ -426,6 +430,16 @@ export class Board {
     if (this.readOnly || !this.undoManager) return;
     this.cancelGesture();
     this.undoManager.redo();
+  }
+
+  /** Deletes everything, as one undoable step. */
+  clear(): void {
+    if (this.readOnly || !this.elements || this.elements.size === 0) return;
+    this.cancelGesture();
+    const els = this.elements;
+    this.commit(() => clearElements(this.doc, els, this.origin));
+    this.selection.clear();
+    this.emit();
   }
 
   canUndo(): boolean {
