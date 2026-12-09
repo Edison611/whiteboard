@@ -1,3 +1,70 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>codeshare-whiteboard demo</title></head>
-<body><script type="module" src="./dist/main.js"></script></body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>codeshare-whiteboard demo</title>
+    <link rel="stylesheet" href="./dist/style.css" />
+    <style>
+      :root {
+        --bg: #0d0f14;
+        --bg-elev: #13161d;
+        --bg-panel: #171a22;
+        --bg-hover: #1f2330;
+        --bg-active: #262b3a;
+        --border: #252a36;
+        --text: #e6e8ee;
+        --text-dim: #8b92a5;
+        --accent: #7c5cff;
+        --accent-hover: #8f74ff;
+        --danger: #f43f5e;
+        --success: #22c55e;
+        --radius: 10px;
+        --sans: "Inter", "Segoe UI", system-ui, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px var(--sans); }
+      body { display: flex; flex-direction: column; }
+      header {
+        display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+        padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg-elev);
+      }
+      header h1 { font-size: 14px; margin: 0 8px 0 0; font-weight: 600; }
+      header .spacer { flex: 1; }
+      header button, header label.btn {
+        background: var(--bg-panel); color: var(--text); border: 1px solid var(--border);
+        border-radius: 8px; padding: 5px 10px; font: inherit; cursor: pointer;
+      }
+      header button:hover, header label.btn:hover { background: var(--bg-hover); }
+      header label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+      header .muted { color: var(--text-dim); }
+      main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; min-height: 0; }
+      .pane { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+      .pane .title { padding: 6px 10px; font-size: 12px; color: var(--text-dim); border-bottom: 1px solid var(--border); background: var(--bg-elev); display: flex; gap: 8px; }
+      .pane .title b { color: var(--text); font-weight: 600; }
+      .board { flex: 1; min-height: 0; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>codeshare-whiteboard</h1>
+      <label><input type="checkbox" id="readonly" /> Right board read-only</label>
+      <button id="save">Save JSON</button>
+      <label class="btn">Load JSON<input type="file" id="load" accept=".json,.board,application/json" hidden /></label>
+      <button id="stress">5k strokes</button>
+      <span class="spacer"></span>
+      <span class="muted" id="status"></span>
+    </header>
+    <main>
+      <section class="pane">
+        <div class="title"><b>Left</b> doc A · <span id="count-left" data-count="0">0 elements</span></div>
+        <div class="board" id="left"></div>
+      </section>
+      <section class="pane">
+        <div class="title"><b>Right</b> doc B (synced in memory) · <span id="count-right" data-count="0">0 elements</span></div>
+        <div class="board" id="right"></div>
+      </section>
+    </main>
+    <script type="module" src="./dist/main.js"></script>
+  </body>
+</html>

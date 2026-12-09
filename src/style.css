@@ -1,1 +1,67 @@
-.wb-root { position: relative; }
+/* codeshare-whiteboard — everything is scoped under .wb-root.
+   Colors come from the host page's CSS variables when present. */
+
+.wb-root {
+  --wb-bg: var(--bg, #0d0f14);
+  --wb-bg-elev: var(--bg-elev, #13161d);
+  --wb-bg-panel: var(--bg-panel, #171a22);
+  --wb-bg-hover: var(--bg-hover, #1f2330);
+  --wb-bg-active: var(--bg-active, #262b3a);
+  --wb-border: var(--border, #252a36);
+  --wb-text: var(--text, #e6e8ee);
+  --wb-text-dim: var(--text-dim, #8b92a5);
+  --wb-accent: var(--accent, #7c5cff);
+  --wb-accent-hover: var(--accent-hover, #8f74ff);
+  --wb-danger: var(--danger, #f43f5e);
+  --wb-success: var(--success, #22c55e);
+  --wb-radius: var(--radius, 10px);
+  --wb-sans: var(--sans, "Inter", "Segoe UI", system-ui, sans-serif);
+  --wb-grid: rgba(255, 255, 255, 0.11);
+  --wb-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--wb-bg);
+  color: var(--wb-text);
+  font-family: var(--wb-sans);
+  font-size: 13px;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  box-sizing: border-box;
+}
+
+.wb-root *,
+.wb-root *::before,
+.wb-root *::after {
+  box-sizing: border-box;
+}
+
+.wb-root.wb-light {
+  --wb-bg: #f7f7f9;
+  --wb-bg-elev: #ffffff;
+  --wb-bg-panel: #ffffff;
+  --wb-bg-hover: #eef0f4;
+  --wb-bg-active: #e3e6ee;
+  --wb-border: #dde1ea;
+  --wb-text: #1f2330;
+  --wb-text-dim: #5d6476;
+  --wb-grid: rgba(0, 0, 0, 0.16);
+  --wb-shadow: 0 6px 24px rgba(20, 24, 40, 0.12);
+}
+
+.wb-root:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--wb-accent);
+}
+
+.wb-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}

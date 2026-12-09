@@ -12,5 +12,6 @@ const ctx = await context({
 });
 await ctx.watch();
 const port = Number(process.env.PORT) || 5173;
-const { hosts } = await ctx.serve({ servedir: "demo", port });
-console.log(`Demo: http://${hosts.includes("127.0.0.1") ? "127.0.0.1" : "localhost"}:${port}/`);
+const host = process.env.HOST || "127.0.0.1";
+const { hosts } = await ctx.serve({ servedir: "demo", port, host });
+console.log(`Demo: http://${hosts[0]}:${port}/`);
