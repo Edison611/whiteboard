@@ -21,7 +21,10 @@ import { SelectTool } from "./tools/select.js";
 import { ShapeTool } from "./tools/shape.js";
 import { TextTool } from "./tools/text.js";
 import type { PointerSample, Tool, ToolPointer } from "./tools/tool.js";
+import { exportPNG, exportSVG } from "./render/export.js";
+import { BoardMenu, ZoomControls } from "./ui/controls.js";
 import { TextEditor } from "./ui/textEditor.js";
+import { StyleBar, Toolbar } from "./ui/toolbar.js";
 
 export interface WhiteboardUser {
   id: string | number;
@@ -85,6 +88,8 @@ export class Board {
   private readonly ac = new AbortController();
   private readonly resizeObserver: ResizeObserver;
   private readonly listeners = new Set<() => void>();
+  private readonly ui: { update(): void }[];
+  private uiDirty = true;
   private gesture: { pointerId: number; tool: Tool; pointerType: string } | null = null;
   private gestureUndoDepth = -1;
   private touches = new Map<number, { sx: number; sy: number }>();
@@ -134,6 +139,8 @@ export class Board {
       sticky: new TextTool(this, "sticky"),
     };
     if (!this.tools[this.tool]) this.tool = "pencil";
+    this.root.classList.toggle("wb-readonly", this.readOnly);
+    this.ui = [new Toolbar(this), new StyleBar(this), new ZoomControls(this), new BoardMenu(this)];
 
     this.yroot = getRoot(this.doc, this.rootKey);
     this.yroot.observe(this.onRootChange);
@@ -348,6 +355,7 @@ export class Board {
       this.overlayDirty = false;
       this.renderer.drawOverlay(this);
     }
+    if (this.uiDirty) this.updateUI();
   };
 
   drawWorldOverlay(ctx: CanvasRenderingContext2D): void {
@@ -481,8 +489,24 @@ export class Board {
     return () => this.listeners.delete(fn);
   }
 
+  /** Marks UI state as changed; the UI refreshes on the next frame. */
   emit(): void {
+    this.uiDirty = true;
+    this.requestFrame();
+  }
+
+  private updateUI(): void {
+    this.uiDirty = false;
+    for (const part of this.ui) part.update();
     for (const fn of this.listeners) fn();
+  }
+
+  exportSVG(): string {
+    return exportSVG(this.store.sorted(), this.theme);
+  }
+
+  exportPNG(opts?: { scale?: number; background?: boolean }): Promise<Blob> {
+    return exportPNG(this.store.sorted(), this.theme, opts);
   }
 
   isDrawingTool(t: ToolId): boolean {
@@ -909,6 +933,8 @@ export class Board {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.destroyed || isTextInput(e.target)) return;
+    // Let focused UI buttons activate normally.
+    if (e.target instanceof HTMLButtonElement && (e.key === " " || e.key === "Enter")) return;
     if (this.handleKey(e)) {
       e.preventDefault();
       e.stopPropagation();
