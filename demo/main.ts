@@ -210,7 +210,7 @@ docB.on("afterTransaction", updateCounts);
 updateCounts();
 
 // Handy for poking at things from the console.
-Object.assign(window, { docA, docB, awA, awB, left, right, remountRight });
+Object.assign(window, { docA, docB, awA, awB, left, right, remountRight, boardToJSON });
 
 function remountRight() {
   right.destroy();

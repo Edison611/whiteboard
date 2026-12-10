@@ -9,7 +9,7 @@ import {
   STICKY_TEXT_COLOR,
   type ElementData,
 } from "../model/schema.js";
-import { outlinePath } from "./outline.js";
+import { outlinePath2D } from "./outline.js";
 import type { CachedElement } from "./store.js";
 import type { Viewport } from "./viewport.js";
 
@@ -114,13 +114,36 @@ export function stickyLayout(el: ElementData, family: string, cache?: CachedElem
   return layout;
 }
 
-export function getPath(item: CachedElement): Path2D {
+/**
+ * Outline building is the expensive part of a cold render (thousands of
+ * strokes appearing at once). The live renderer sets a deadline per frame;
+ * strokes whose outline isn't ready by then are drawn as a cheap polyline and
+ * finished on the following frames.
+ */
+export const outlineBudget = { deadline: Infinity, deferred: false };
+
+function getPath(item: CachedElement): Path2D | null {
   if (!item.path) {
-    const d = item.pathD ?? outlinePath(item.data.points ?? [], item.data.type as "stroke" | "highlight", item.data.size);
-    item.pathD = d;
-    item.path = new Path2D(d);
+    if (performance.now() > outlineBudget.deadline) {
+      outlineBudget.deferred = true;
+      return null;
+    }
+    item.path = outlinePath2D(item.data.points ?? [], item.data.type as "stroke" | "highlight", item.data.size);
   }
   return item.path;
+}
+
+function drawPolyline(ctx: CanvasRenderingContext2D, el: ElementData, color: string): void {
+  const p = el.points ?? [];
+  ctx.beginPath();
+  ctx.moveTo(el.x + p[0], el.y + p[1]);
+  for (let i = 3; i < p.length; i += 3) ctx.lineTo(el.x + p[i], el.y + p[i + 1]);
+  if (p.length === 3) ctx.lineTo(el.x + p[0] + 0.01, el.y + p[1]);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = el.type === "highlight" ? el.size : el.size * 0.8;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.stroke();
 }
 
 export interface DrawOptions {
@@ -128,7 +151,12 @@ export interface DrawOptions {
   alpha?: number;
   /** Draw the box but not the text (while the text editor is open). */
   hideText?: boolean;
+  /** Current zoom; thin strokes far out are drawn as plain polylines. */
+  zoom?: number;
 }
+
+/** Below this on-screen width the outline's shape is invisible anyway. */
+const LOD_MIN_SCREEN_WIDTH = 1.5;
 
 export function drawElement(ctx: CanvasRenderingContext2D, item: CachedElement, theme: Theme, opts: DrawOptions = {}): void {
   const el = item.data;
@@ -137,11 +165,15 @@ export function drawElement(ctx: CanvasRenderingContext2D, item: CachedElement, 
   switch (el.type) {
     case "stroke":
     case "highlight": {
-      ctx.save();
+      const path = el.size * (opts.zoom ?? 1) < LOD_MIN_SCREEN_WIDTH ? null : getPath(item);
+      if (!path) {
+        drawPolyline(ctx, el, color);
+        break;
+      }
       ctx.translate(el.x, el.y);
       ctx.fillStyle = color;
-      ctx.fill(getPath(item));
-      ctx.restore();
+      ctx.fill(path);
+      ctx.translate(-el.x, -el.y);
       break;
     }
     case "rect":

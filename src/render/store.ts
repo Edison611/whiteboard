@@ -13,7 +13,6 @@ export interface CachedElement {
   layer: number;
   /** Stroke outline, built on first draw and dropped when points change. */
   path?: Path2D;
-  pathD?: string;
   /** Text layout cache (sticky wrapping / shrink-to-fit). */
   layout?: { key: string; lines: string[]; fontSize: number };
 }
@@ -64,7 +63,6 @@ export class ElementStore {
     if (prev.data.z !== data.z || prev.layer !== layer) this.order = null;
     if (!sameGeometry(prev.data, data)) {
       prev.path = undefined;
-      prev.pathD = undefined;
     }
     prev.data = data;
     prev.layer = layer;

@@ -3,7 +3,10 @@
 // selection, eraser cursor, remote cursors).
 
 import type { Board } from "../board.js";
-import { drawElement, drawGrid } from "./draw.js";
+import { drawElement, drawGrid, outlineBudget } from "./draw.js";
+
+/** Max time per frame spent building stroke outlines (ms). */
+const OUTLINE_BUDGET_MS = 8;
 
 export class Renderer {
   readonly scene: HTMLCanvasElement;
@@ -48,6 +51,8 @@ export class Renderer {
     ctx.setTransform(dpr * vp.zoom, 0, 0, dpr * vp.zoom, dpr * vp.panX, dpr * vp.panY);
     const view = vp.visibleRect(16);
     const theme = board.theme;
+    outlineBudget.deadline = performance.now() + OUTLINE_BUDGET_MS;
+    outlineBudget.deferred = false;
     for (const item of board.store.sorted()) {
       const b = item.bounds;
       if (b.maxX < view.minX || b.minX > view.maxX || b.maxY < view.minY || b.minY > view.maxY) continue;
@@ -55,8 +60,12 @@ export class Renderer {
       drawElement(ctx, item, theme, {
         alpha: board.faded.has(item.id) ? 0.25 : 1,
         hideText: board.editingId === item.id,
+        zoom: vp.zoom,
       });
     }
+    outlineBudget.deadline = Infinity;
+    // Some outlines were drawn as placeholders: keep refining next frame.
+    if (outlineBudget.deferred) board.invalidateScene();
   }
 
   drawOverlay(board: Board): void {

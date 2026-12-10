@@ -6,7 +6,7 @@ import { simplifyTolerance, StrokeWriter } from "../model/ops.js";
 import { HIGHLIGHT_OPACITY, LIMITS } from "../model/schema.js";
 import { round1 } from "../model/validate.js";
 import { resolveColor } from "../render/draw.js";
-import { outlinePath } from "../render/outline.js";
+import { outlinePath2D } from "../render/outline.js";
 import type { PointerSample, Tool, ToolPointer } from "./tool.js";
 
 export class PencilTool implements Tool {
@@ -120,13 +120,11 @@ export class PencilTool implements Tool {
       this.cancel();
       return;
     }
-    const d = outlinePath(w.points, this.type, this.size, false);
-    if (!d) return;
     ctx.save();
     ctx.translate(this.ox, this.oy);
     ctx.globalAlpha = this.kind === "highlighter" ? HIGHLIGHT_OPACITY : 1;
     ctx.fillStyle = resolveColor(this.color, this.board.theme);
-    ctx.fill(new Path2D(d));
+    ctx.fill(outlinePath2D(w.points, this.type, this.size, false));
     ctx.restore();
   }
 }

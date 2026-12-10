@@ -2,7 +2,7 @@
 
 import { arrowWings, expandRect, isEmptyRect, type Rect } from "../geometry/geom.js";
 import { FILL_OPACITY, LINE_HEIGHT, STICKY_PADDING, STICKY_TEXT_COLOR } from "../model/schema.js";
-import { drawElement, resolveColor, stickyLayout, type Theme } from "./draw.js";
+import { drawElement, outlineBudget, resolveColor, stickyLayout, type Theme } from "./draw.js";
 import { outlinePath } from "./outline.js";
 import type { CachedElement } from "./store.js";
 
@@ -54,7 +54,7 @@ export function exportSVG(items: CachedElement[], theme: Theme, background = tru
     switch (el.type) {
       case "stroke":
       case "highlight": {
-        const d = it.pathD ?? outlinePath(el.points ?? [], el.type, el.size);
+        const d = outlinePath(el.points ?? [], el.type, el.size);
         out.push(`<path transform="translate(${n(el.x)} ${n(el.y)})" d="${escapeXml(d)}" fill="${color}" fill-opacity="${op}"/>`);
         break;
       }
@@ -140,6 +140,7 @@ export function exportPNG(
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
   ctx.setTransform(scale, 0, 0, scale, -b.minX * scale, -b.minY * scale);
+  outlineBudget.deadline = Infinity;
   for (const it of items) drawElement(ctx, it, theme);
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("PNG encoding failed"))), "image/png");
